@@ -212,7 +212,9 @@ def run_agent(raw_story: str) -> dict:
         table_md = "| Line # | Flagged Word / Sentence (Original Text) | English Translation | Rule Violated | Reason for Flagging |\n"
         table_md += "| :---: | :--- | :--- | :--- | :--- |\n"
         for r in table_rows:
-            table_md += f"| **Line {r['line_num']}** | `{r['sentence']}` | {r['translation']} | **{r['rule']}** | {r['reason']} |\n"
+            clean_sent = r['sentence'].replace("|", "/").replace("`", "'").replace("\n", " ")
+            clean_trans = r['translation'].replace("|", "/").replace("`", "'").replace("\n", " ")
+            table_md += f"| **Line {r['line_num']}** | `{clean_sent}` | {clean_trans} | **{r['rule']}** | {r['reason']} |\n"
     else:
         table_md = "*No rule violations found. All sentences evaluated comply with Rules A, B, and C.*"
 
