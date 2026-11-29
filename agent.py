@@ -6,6 +6,7 @@ Supports Google Gemini API and OpenAI/DeepSeek APIs, with a smarter offline fall
 
 import json
 import re
+import time
 import urllib.error
 import urllib.request
 from demo import SECTIONS
@@ -60,7 +61,7 @@ def _extract_json_from_text(text: str) -> dict:
 
 def _call_gemini(prompt_text: str, api_key: str, model: str) -> list:
     """Calls Google Gemini REST API using standard library urllib."""
-    gemini_model = model if (model and "gemini" in model.lower()) else "gemini-2.5-flash"
+    gemini_model = model if (model and "gemini" in model.lower()) else "gemini-3.8-flash"
     endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent?key={api_key}"
     payload = {
         "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
@@ -119,7 +120,7 @@ def _call_openai_compatible(prompt_text: str, api_key: str, base_url: str, model
 def _analyze_with_real_ai(sentences: list, title: str, api_key: str, base_url: str, model: str) -> list:
     """Sends numbered story lines to the real AI model in context-preserving chunks."""
     use_gemini = api_key.startswith("AIza") or api_key.startswith("AQ.") or ("generativelanguage.googleapis.com" in (base_url or ""))
-    chunk_size = 120
+    chunk_size = 600
     all_violations = []
 
     for start in range(0, len(sentences), chunk_size):
@@ -132,11 +133,19 @@ def _analyze_with_real_ai(sentences: list, title: str, api_key: str, base_url: s
             f"Evaluate the following numbered lines strictly in context against Rule A, Rule B, and Rule C. "
             f"Return JSON with `violations`.\n\n{numbered_lines}"
         )
-        if use_gemini:
-            violations = _call_gemini(user_prompt, api_key, model)
-        else:
-            violations = _call_openai_compatible(user_prompt, api_key, base_url, model)
-        all_violations.extend(violations)
+        for attempt in range(3):
+            try:
+                if use_gemini:
+                    violations = _call_gemini(user_prompt, api_key, model)
+                else:
+                    violations = _call_openai_compatible(user_prompt, api_key, base_url, model)
+                all_violations.extend(violations)
+                break
+            except urllib.error.HTTPError as e:
+                if e.code == 429 and attempt < 2:
+                    time.sleep(4 * (attempt + 1))
+                    continue
+                raise
 
     return all_violations
 
