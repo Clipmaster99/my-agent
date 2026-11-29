@@ -118,7 +118,7 @@ def _call_openai_compatible(prompt_text: str, api_key: str, base_url: str, model
 
 def _analyze_with_real_ai(sentences: list, title: str, api_key: str, base_url: str, model: str) -> list:
     """Sends numbered story lines to the real AI model in context-preserving chunks."""
-    use_gemini = api_key.startswith("AIza") or ("generativelanguage.googleapis.com" in (base_url or ""))
+    use_gemini = api_key.startswith("AIza") or api_key.startswith("AQ.") or ("generativelanguage.googleapis.com" in (base_url or ""))
     chunk_size = 120
     all_violations = []
 
@@ -238,7 +238,7 @@ def run_agent(raw_story: str, api_key: str = "", base_url: str = "", model: str 
     meta = extract_story_metadata(raw_story)
     sentences = parse_sentences(raw_story)
 
-    using_real_ai = bool(api_key and api_key != "demo-mode" and (api_key.startswith("AIza") or api_key.startswith("sk-")))
+    using_real_ai = bool(api_key and api_key.strip() not in ("", "demo-mode", "your-api-key-here"))
     ai_error = None
 
     if using_real_ai:
