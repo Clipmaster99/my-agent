@@ -60,9 +60,13 @@ def _extract_json_from_text(text: str) -> dict:
 
 
 def _call_gemini(prompt_text: str, api_key: str, model: str) -> list:
-    """Calls Google Gemini REST API using standard library urllib."""
-    gemini_model = model if (model and "gemini" in model.lower()) else "gemini-3.8-flash"
-    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent?key={api_key}"
+    """Calls Google Gemini REST API using standard library urllib with model fallback on 503."""
+    primary = model if (model and "gemini" in model.lower()) else "gemini-3.8-flash"
+    candidates = [primary]
+    for fallback in ("gemini-3.8-flash-lite", "gemini-2.5-flash-lite"):
+        if fallback not in candidates:
+            candidates.append(fallback)
+
     payload = {
         "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
         "contents": [{"role": "user", "parts": [{"text": prompt_text}]}],
@@ -71,17 +75,36 @@ def _call_gemini(prompt_text: str, api_key: str, model: str) -> list:
             "responseMimeType": "application/json"
         }
     }
-    req = urllib.request.Request(
-        endpoint,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST"
-    )
-    with urllib.request.urlopen(req, timeout=90) as resp:
-        body = json.loads(resp.read().decode("utf-8"))
-    raw_text = body["candidates"][0]["content"]["parts"][0]["text"]
-    parsed = _extract_json_from_text(raw_text)
-    return parsed.get("violations", [])
+    encoded = json.dumps(payload).encode("utf-8")
+
+    last_err = None
+    for gemini_model in candidates:
+        endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent?key={api_key}"
+        for attempt in range(3):
+            try:
+                req = urllib.request.Request(
+                    endpoint,
+                    data=encoded,
+                    headers={"Content-Type": "application/json"},
+                    method="POST"
+                )
+                with urllib.request.urlopen(req, timeout=90) as resp:
+                    body = json.loads(resp.read().decode("utf-8"))
+                raw_text = body["candidates"][0]["content"]["parts"][0]["text"]
+                parsed = _extract_json_from_text(raw_text)
+                return parsed.get("violations", [])
+            except urllib.error.HTTPError as e:
+                last_err = e
+                if e.code in (429, 500, 503) and attempt < 2:
+                    time.sleep(3 * (attempt + 1))
+                    continue
+                if e.code in (404, 429, 500, 503):
+                    # Try the next fallback model
+                    break
+                raise
+    if last_err:
+        raise last_err
+    return []
 
 
 def _call_openai_compatible(prompt_text: str, api_key: str, base_url: str, model: str) -> list:
