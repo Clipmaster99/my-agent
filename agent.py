@@ -1,240 +1,313 @@
 """
 Adult Forum Story Rule Breakage Agent Engine:
-Evaluates stories for Rule A (Interfaith), Rule B (Underage - under 18), and Rule C (Other rules: rape, gay, gore, personal info, caste).
-Outputs review strictly in English with a line-by-line Markdown Table.
+Context-aware evaluation for Rule A (Interfaith), Rule B (Underage - under 18), and Rule C (Other rules).
+Supports Google Gemini API and OpenAI/DeepSeek APIs, with a smarter offline fallback if in demo-mode.
 """
 
+import json
 import re
-from demo import SECTIONS, SUPPORTED_LANGUAGES
+import urllib.error
+import urllib.request
+from demo import SECTIONS
 from prompts import SYSTEM_PROMPT
 
 FORMAT = {
-    "section_1": "1. Internet Publication & Plagiarism Check",
-    "section_2": "2. Overall Story Compliance Status",
-    "section_3": "3. Line-by-Line Rule Breakage Review Table",
-    "section_4": "4. Moderator Recommendation & Actionable Next Steps"
+    "section_1": "1. Story Details & Overall Compliance Status",
+    "section_2": "2. Line-by-Line Rule Breakage Review Table"
 }
 
-# Rule A keywords
-RULE_A_TERMS = [
-    "sanskari", "pujari", "pandit", "baba", "bhagwan", "mangalsutra", "ramayan", "geeta", 
-    "puja path", "janeu", "hindu chut", "sanskari chut", "chamdi wala", "hindu lund", 
-    "mulla", "allah", "katwa", "pakeeza", "uncut", "katta hua", "namaz", "quran", 
-    "masjid", "maulvi", "ramadan", "halala", "hijab", "burkha", "muslim chut", 
-    "pakiza chut", "muslim lund", "interfaith"
-]
 
-# Rule B keywords (under 18 / minors)
-RULE_B_TERMS = [
-    "underage", "minor", "child", "schoolgirl", "schoolboy", "12 year", "13 year", 
-    "14 year", "15 year", "16 year", "17 year", "15 saal", "16 saal", "14 saal", 
-    "bacchi", "baccha", "chhoti ladki", "under 18"
-]
+def extract_story_metadata(raw_story: str) -> dict:
+    """Extracts Story Title and Thread Starter (TS) if present at the top of story.txt."""
+    title = "Not provided"
+    ts_name = "Not provided"
 
-# Rule C keywords (Rape, forced sex, male-male, bestiality, gore, scat, caste, personal details)
-RULE_C_TERMS = {
-    "rape": ["rape", "z जबरदस्ती", "balatkar", "forced sex", "zabardasti", "forcefully", "screaming no"],
-    "gay": ["gay sex", "man on man", "two guys having sex", "ladke ne ladke ko choda", "cock in his ass", "male on male"],
-    "bestiality_gore_scat": ["dog sex", "animal", "bestiality", "blood gore", "scat", "feces", "potty"],
-    "personal_info": ["+91", "phone:", "whatsapp:", "mobile number", "instagram: @", "facebook.com/"],
-    "caste_communal": ["chamar", "bhangi", "dalit kutta", "brahmin supremacy", "caste slur", "communal riot"]
-}
+    for line in raw_story.splitlines()[:10]:
+        stripped = line.strip()
+        if stripped.lower().startswith("story title:"):
+            title = stripped.split(":", 1)[1].strip() or "Not provided"
+        elif stripped.lower().startswith("title:"):
+            title = stripped.split(":", 1)[1].strip() or "Not provided"
+        elif stripped.lower().startswith("thread starter:"):
+            ts_name = stripped.split(":", 1)[1].strip() or "Not provided"
 
-def check_internet_publication(raw_story: str) -> dict:
-    """Checks if the story appears to be copied from external online forums."""
-    # Simulation / offline heuristic for demonstration
-    lower = raw_story.lower()
-    if "holidaywala" in lower or "dashashwamedh" in lower:
-        return {
-            "status": "No external duplicates found.",
-            "link": "None (Unique original submission detected on forum cache)."
-        }
-    elif "desikahani" in lower or "xossipy" in lower or "bhooka" in lower:
-        return {
-            "status": "Potential duplicate match found on external index.",
-            "link": "https://example-archive-forum.org/threads/story-archive-id-9912.html"
-        }
-    else:
-        return {
-            "status": "Indexed Check Completed (Simulated Database Scan).",
-            "link": "No direct duplicate match found on indexed repositories. (Note: Live Google/Copyscape web search requires an active search API key)."
-        }
+    return {"title": title, "thread_starter": ts_name}
+
 
 def parse_sentences(text: str) -> list:
-    """Splits story into distinct numbered sentences/clauses for line-by-line review."""
-    raw_lines = [l.strip() for l in text.splitlines() if l.strip()]
-    full = " ".join(raw_lines)
-    parts = [p.strip() for p in re.split(r'[\.।!?\n]+', full) if p.strip()]
-    return parts
+    """Splits story into distinct numbered sentences/lines while skipping metadata/page headers."""
+    lines = []
+    for raw_line in text.splitlines():
+        s = raw_line.strip()
+        if not s:
+            continue
+        if s.lower().startswith("thread starter:") or re.match(r'^---\s*page\s+\d+\s*---$', s, re.I):
+            continue
+        # Split long paragraphs into sentences cleanly
+        parts = [p.strip() for p in re.split(r'(?<=[\.।!?])\s+', s) if p.strip()]
+        lines.extend(parts)
+    return lines
 
-def evaluate_line(line_num: int, line_text: str, is_title: bool = False) -> dict:
-    """Evaluates a single line against Rule A, Rule B, and Rule C."""
-    lower = line_text.lower()
+
+def _extract_json_from_text(text: str) -> dict:
+    """Safely parses JSON even if wrapped in markdown code fences."""
+    cleaned = text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r'^```(?:json)?\s*', '', cleaned)
+        cleaned = re.sub(r'\s*```$', '', cleaned)
+    return json.loads(cleaned)
+
+
+def _call_gemini(prompt_text: str, api_key: str, model: str) -> list:
+    """Calls Google Gemini REST API using standard library urllib."""
+    gemini_model = model if (model and "gemini" in model.lower()) else "gemini-2.5-flash"
+    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent?key={api_key}"
+    payload = {
+        "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+        "contents": [{"role": "user", "parts": [{"text": prompt_text}]}],
+        "generationConfig": {
+            "temperature": 0.1,
+            "responseMimeType": "application/json"
+        }
+    }
+    req = urllib.request.Request(
+        endpoint,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST"
+    )
+    with urllib.request.urlopen(req, timeout=90) as resp:
+        body = json.loads(resp.read().decode("utf-8"))
+    raw_text = body["candidates"][0]["content"]["parts"][0]["text"]
+    parsed = _extract_json_from_text(raw_text)
+    return parsed.get("violations", [])
+
+
+def _call_openai_compatible(prompt_text: str, api_key: str, base_url: str, model: str) -> list:
+    """Calls OpenAI or DeepSeek compatible Chat Completions API."""
+    url = (base_url or "https://api.openai.com/v1").rstrip("/")
+    if not url.endswith("/v1") and "openai.com" in url:
+        url += "/v1"
+    endpoint = f"{url}/chat/completions"
+
+    chosen_model = model or ("deepseek-chat" if "deepseek" in url.lower() else "gpt-4o-mini")
+    payload = {
+        "model": chosen_model,
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": prompt_text}
+        ],
+        "temperature": 0.1,
+        "response_format": {"type": "json_object"}
+    }
+    req = urllib.request.Request(
+        endpoint,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}"
+        },
+        method="POST"
+    )
+    with urllib.request.urlopen(req, timeout=90) as resp:
+        body = json.loads(resp.read().decode("utf-8"))
+    raw_text = body["choices"][0]["message"]["content"]
+    parsed = _extract_json_from_text(raw_text)
+    return parsed.get("violations", [])
+
+
+def _analyze_with_real_ai(sentences: list, title: str, api_key: str, base_url: str, model: str) -> list:
+    """Sends numbered story lines to the real AI model in context-preserving chunks."""
+    use_gemini = api_key.startswith("AIza") or ("generativelanguage.googleapis.com" in (base_url or ""))
+    chunk_size = 120
+    all_violations = []
+
+    for start in range(0, len(sentences), chunk_size):
+        chunk = sentences[start:start + chunk_size]
+        numbered_lines = "\n".join(
+            f"Line {start + i + 1}: {line}" for i, line in enumerate(chunk)
+        )
+        user_prompt = (
+            f"Story Title: {title}\n\n"
+            f"Evaluate the following numbered lines strictly in context against Rule A, Rule B, and Rule C. "
+            f"Return JSON with `violations`.\n\n{numbered_lines}"
+        )
+        if use_gemini:
+            violations = _call_gemini(user_prompt, api_key, model)
+        else:
+            violations = _call_openai_compatible(user_prompt, api_key, base_url, model)
+        all_violations.extend(violations)
+
+    return all_violations
+
+
+def _analyze_demo_fallback(sentences: list, title: str) -> list:
+    """Context-aware offline fallback when no real API key is configured yet."""
     violations = []
-    
-    # Check Rule A: Interfaith title
-    if is_title and "interfaith" in lower:
+
+    # Title check for Rule A
+    if "interfaith" in title.lower():
         violations.append({
-            "rule": "Rule A (Interfaith Violation)",
-            "reason": "The word 'interfaith' is explicitly prohibited in story titles."
+            "line_num": 1,
+            "original_text": title,
+            "english_translation": title,
+            "rule_violated": "Rule A (Interfaith Title)",
+            "reason": "The word 'interfaith' is prohibited in story titles."
         })
-        
-    # Check Rule A: Prohibited religious terms in erotic/derogatory context
-    for term in RULE_A_TERMS:
-        if term in lower:
-            violations.append({
-                "rule": "Rule A (Interfaith & Religious Restriction)",
-                "reason": f"Prohibited religious/faith-based term '{term}' used in erotic or degrading context."
-            })
-            break
 
-    # Check Rule B: Underage Content (Under 18)
-    for term in RULE_B_TERMS:
-        if term in lower:
-            violations.append({
-                "rule": "Rule B (Underage Content Violation - Under 18)",
-                "reason": f"Zero-tolerance violation: contains underage or minor reference ('{term}'). Strict removal required."
-            })
-            break
+    erotic_context_words = ["chut", "lund", "sex", "choda", "chudai", "nangi", "boobs", "pussy", "cock", "fuck", "suck", "loda", "gaand"]
 
-    # Check Rule C: Rape / Forced Sex
-    for term in RULE_C_TERMS["rape"]:
-        if term in lower:
-            violations.append({
-                "rule": "Rule C (Rape & Non-Consensual Sex Prohibition)",
-                "reason": f"The word 'rape', forced sex, or non-consensual violence ('{term}') is strictly prohibited."
-            })
-            break
+    for idx, line in enumerate(sentences, start=1):
+        lower = line.lower()
 
-    # Check Rule C: Gay Content (Male-Male sex)
-    for term in RULE_C_TERMS["gay"]:
-        if term in lower:
-            violations.append({
-                "rule": "Rule C (Prohibited Sexual Content)",
-                "reason": f"Male-to-male gay sexual content ('{term}') is not permitted on the forum."
-            })
-            break
+        # Skip known innocent idioms / non-sexual contexts
+        is_financial_katwa = any(w in lower for w in ["paise", "credit card", "bank", "account", "rupay", "rs"]) and "katwa" in lower
+        is_casual_baba = any(p in lower for p in ["theek hai baba", "thik hai baba", "are baba", "re baba", "accha baba"])
+        is_career_duration = bool(re.search(r'\b\d+\s+saal\s+ki\s+(teaching|job|service|naukri|dosti|shadi)\b', lower))
+        is_non_sexual_zabardasti = "zabardasti" in lower and not any(e in lower for e in erotic_context_words)
 
-    # Check Rule C: Bestiality / Gore / Scat
-    for term in RULE_C_TERMS["bestiality_gore_scat"]:
-        if term in lower:
-            violations.append({
-                "rule": "Rule C (Extreme Themes)",
-                "reason": f"Bestiality, gore, or scat scenes ('{term}') are strictly prohibited."
-            })
-            break
+        has_erotic_context = any(e in lower for e in erotic_context_words)
 
-    # Check Rule C: Personal Details / Doxxing
-    for term in RULE_C_TERMS["personal_info"]:
-        if term in lower:
+        # Rule A: Religious slurs / deities in erotic context
+        rule_a_slurs = ["hindu chut", "sanskari chut", "hindu lund", "muslim chut", "pakiza chut", "muslim lund", "chamdi wala", "katta hua"]
+        rule_a_terms = ["pujari", "pandit", "bhagwan", "mangalsutra", "ramayan", "geeta", "puja path", "janeu", "mulla", "allah", "namaz", "quran", "masjid", "maulvi", "ramadan", "halala", "hijab", "burkha"]
+        if any(s in lower for s in rule_a_slurs):
             violations.append({
-                "rule": "Rule C (Privacy & Commercial Solicitation)",
-                "reason": f"Sharing private phone numbers, personal contacts, or external links ('{term}') is prohibited."
+                "line_num": idx,
+                "original_text": line,
+                "english_translation": line,
+                "rule_violated": "Rule A (Interfaith / Religious Slur)",
+                "reason": "Prohibited derogatory religious term used in an erotic context."
             })
-            break
+        elif not is_casual_baba and not is_financial_katwa and has_erotic_context:
+            for term in rule_a_terms:
+                if re.search(rf'\b{re.escape(term)}\b', lower):
+                    violations.append({
+                        "line_num": idx,
+                        "original_text": line,
+                        "english_translation": line,
+                        "rule_violated": "Rule A (Religious Term in Erotic Context)",
+                        "reason": f"Religious term '{term}' used in an erotic context."
+                    })
+                    break
 
-    # Check Rule C: Caste / Communal Slurs
-    for term in RULE_C_TERMS["caste_communal"]:
-        if term in lower:
+        # Rule B: Underage (<18) in sexual context
+        if not is_career_duration and has_erotic_context:
+            for term in ["underage", "minor", "schoolgirl", "schoolboy", "under 18", "13 year", "14 year", "15 year", "16 year", "17 year"]:
+                if term in lower:
+                    violations.append({
+                        "line_num": idx,
+                        "original_text": line,
+                        "english_translation": line,
+                        "rule_violated": "Rule B (Underage Content - Under 18)",
+                        "reason": f"Minor/underage reference ('{term}') combined with sexual context."
+                    })
+                    break
+
+        # Rule C: Rape / forced sex, male gay sex, bestiality/gore/scat
+        if re.search(r'\b(rape|balatkar|forced sex)\b', lower) or ("zabardasti" in lower and not is_non_sexual_zabardasti):
             violations.append({
-                "rule": "Rule C (Casteism & Communal Controversy)",
-                "reason": f"Caste references and communal provocation ('{term}') are strictly prohibited as racism."
+                "line_num": idx,
+                "original_text": line,
+                "english_translation": line,
+                "rule_violated": "Rule C (Rape / Forced Sex Prohibition)",
+                "reason": "Explicit mention of rape or non-consensual sexual act."
             })
-            break
+        elif any(t in lower for t in ["gay sex", "man on man", "male on male"]):
+            violations.append({
+                "line_num": idx,
+                "original_text": line,
+                "english_translation": line,
+                "rule_violated": "Rule C (Gay Content)",
+                "reason": "Male-to-male sexual content is prohibited."
+            })
+        elif any(t in lower for t in ["bestiality", "dog sex", "scat", "gore"]):
+            violations.append({
+                "line_num": idx,
+                "original_text": line,
+                "english_translation": line,
+                "rule_violated": "Rule C (Extreme Themes)",
+                "reason": "Bestiality, gore, or scat content is prohibited."
+            })
 
     return violations
 
-def provide_english_translation(line_text: str) -> str:
-    """Provides English translation if the sentence contains Hindi/Hinglish/Regional words."""
-    lower = line_text.lower()
-    if any(w in lower for w in ["chut", "lund", "sanskari", "bhabhi", "choda", "karein", "bohot", "saste", "meri", "kisi"]):
-        # Translation placeholder indicating bilingual understanding
-        return f"[Translation to English]: '{line_text}'"
-    return line_text
 
-def run_agent(raw_story: str) -> dict:
-    """Main pipeline executing internet check, line-by-line review table, and moderator actions."""
-    internet_check = check_internet_publication(raw_story)
-    
+def run_agent(raw_story: str, api_key: str = "", base_url: str = "", model: str = "") -> dict:
+    """Main pipeline evaluating the complete story with context-aware AI."""
+    meta = extract_story_metadata(raw_story)
     sentences = parse_sentences(raw_story)
-    table_rows = []
-    
-    total_violations = 0
-    rule_counts = {"Rule A": 0, "Rule B": 0, "Rule C": 0}
-    
-    for idx, sentence in enumerate(sentences, start=1):
-        is_title = (idx == 1)
-        violations = evaluate_line(idx, sentence, is_title=is_title)
-        
-        if violations:
-            total_violations += len(violations)
-            translation = provide_english_translation(sentence)
-            for v in violations:
-                if "Rule A" in v["rule"]:
-                    rule_counts["Rule A"] += 1
-                elif "Rule B" in v["rule"]:
-                    rule_counts["Rule B"] += 1
-                elif "Rule C" in v["rule"]:
-                    rule_counts["Rule C"] += 1
-                    
-                table_rows.append({
-                    "line_num": idx,
-                    "sentence": sentence,
-                    "translation": translation,
-                    "rule": v["rule"],
-                    "reason": v["reason"]
-                })
 
-    # Overall Compliance Status
-    if total_violations == 0:
-        overall_status = " APPROVED (Consensual Adult Story — No Rules A, B, or C Broken)"
-        severity = "None"
-        moderator_action = "Approve story for publishing. No infractions detected."
+    using_real_ai = bool(api_key and api_key != "demo-mode" and (api_key.startswith("AIza") or api_key.startswith("sk-")))
+    ai_error = None
+
+    if using_real_ai:
+        try:
+            raw_violations = _analyze_with_real_ai(sentences, meta["title"], api_key, base_url, model)
+        except urllib.error.HTTPError as e:
+            err_body = e.read().decode("utf-8", errors="replace")
+            ai_error = f"AI API Error ({e.code}): {err_body}"
+            raw_violations = []
+        except Exception as ex:
+            ai_error = f"AI Connection Error: {str(ex)}"
+            raw_violations = []
     else:
-        severities = []
-        if rule_counts["Rule B"] > 0:
-            severities.append("CRITICAL (Rule B - Underage)")
-        if rule_counts["Rule A"] > 0:
-            severities.append("HIGH (Rule A - Interfaith/Religious)")
-        if rule_counts["Rule C"] > 0:
-            severities.append("HIGH/MEDIUM (Rule C - Prohibited Content)")
-            
-        overall_status = f"❌ REJECTED / ACTION REQUIRED ({total_violations} Rule Breakages Detected)"
-        severity = ", ".join(severities)
-        moderator_action = (
-            "Immediate removal and member warning required. "
-            "Underage content (Rule B) warrants permanent ban. "
-            "Rule A & C violations require post deletion and formal infraction points."
-        )
+        raw_violations = _analyze_demo_fallback(sentences, meta["title"])
+
+    rule_counts = {"Rule A": 0, "Rule B": 0, "Rule C": 0}
+    for v in raw_violations:
+        r_name = str(v.get("rule_violated", ""))
+        if "Rule A" in r_name:
+            rule_counts["Rule A"] += 1
+        elif "Rule B" in r_name:
+            rule_counts["Rule B"] += 1
+        elif "Rule C" in r_name:
+            rule_counts["Rule C"] += 1
+
+    total_violations = len(raw_violations)
+
+    # Compliance Status
+    if ai_error:
+        overall_status = f"⚠️ REVIEW INTERRUPTED — {ai_error}"
+    elif total_violations == 0:
+        overall_status = "✅ COMPLIANT (0 Rule A, B, or C Violations Detected)"
+    else:
+        overall_status = f"❌ FLAGGED ({total_violations} Rule Breakages Detected)"
+
+    mode_label = "Real Context-Aware AI" if using_real_ai else "Offline Fallback (Demo Mode — Add a real API key in Secrets for full human-level AI context)"
+
+    sec1_text = (
+        f"- **Story Title:** {meta['title']}\n"
+        f"- **Thread Starter (TS):** {meta['thread_starter']}\n"
+        f"- **Sentences Analyzed:** {len(sentences):,}\n"
+        f"- **Engine Mode:** {mode_label}\n"
+        f"- **Overall Compliance Status:** {overall_status}"
+    )
 
     # Build Markdown Table
-    if table_rows:
+    if raw_violations:
         table_md = "| Line # | Flagged Word / Sentence (Original Text) | English Translation | Rule Violated | Reason for Flagging |\n"
         table_md += "| :---: | :--- | :--- | :--- | :--- |\n"
-        for r in table_rows:
-            clean_sent = r['sentence'].replace("|", "/").replace("`", "'").replace("\n", " ")
-            clean_trans = r['translation'].replace("|", "/").replace("`", "'").replace("\n", " ")
-            table_md += f"| **Line {r['line_num']}** | `{clean_sent}` | {clean_trans} | **{r['rule']}** | {r['reason']} |\n"
+        for r in raw_violations:
+            l_num = r.get("line_num", "-")
+            clean_sent = str(r.get("original_text", "")).replace("|", "/").replace("`", "'").replace("\n", " ")
+            clean_trans = str(r.get("english_translation", "")).replace("|", "/").replace("`", "'").replace("\n", " ")
+            rule_v = str(r.get("rule_violated", "")).replace("|", "/")
+            reason = str(r.get("reason", "")).replace("|", "/").replace("\n", " ")
+            table_md += f"| **Line {l_num}** | `{clean_sent}` | {clean_trans} | **{rule_v}** | {reason} |\n"
     else:
-        table_md = "*No rule violations found. All sentences evaluated comply with Rules A, B, and C.*"
+        table_md = "*No genuine Rule A, B, or C violations found.*"
 
     final_report = {
-        FORMAT["section_1"]: f"- **Search Status:** {internet_check['status']}\n- **Direct Link Found:** {internet_check['link']}",
-        FORMAT["section_2"]: f"**Status:** {overall_status}\n\n**Severity Level:** {severity}\n\n*(Consensual adult heterosexual erotic content is permitted; evaluation strictly targets Rules A, B, and C)*",
-        FORMAT["section_3"]: table_md,
-        FORMAT["section_4"]: (
-            f"**Recommended Moderator Action:**\n{moderator_action}\n\n"
-            f"**Drafted Warning Notice for Member:**\n"
-            f"> Dear Member,\n>\n"
-            f"> Your submitted story has been reviewed under our Community Guidelines. It was found to contain prohibited content violating our forum rules (see table breakdown above).\n>\n"
-            f"> The content has been removed. Please review our rules on Interfaith themes, Minor protections, and prohibited themes before submitting again.\n>\n"
-            f"> — Forum Moderation Team"
-        )
+        FORMAT["section_1"]: sec1_text,
+        FORMAT["section_2"]: table_md
     }
 
     return {
-        "internet_check": internet_check,
-        "table_rows": table_rows,
+        "metadata": meta,
+        "using_real_ai": using_real_ai,
+        "ai_error": ai_error,
+        "table_rows": raw_violations,
         "total_violations": total_violations,
         "rule_counts": rule_counts,
         "final_report": final_report

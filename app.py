@@ -1,7 +1,6 @@
-import os
 import streamlit as st
-from agent import run_agent, FORMAT
-from demo import SECTIONS, SUPPORTED_LANGUAGES
+from agent import run_agent
+from demo import SECTIONS
 
 st.set_page_config(
     page_title="Adult Forum Story Rule Breakage Agent",
@@ -11,10 +10,17 @@ st.set_page_config(
 
 # Title & Explainer
 st.title("🛡️ Adult Forum Story Rule Breakage Agent")
-st.markdown("**An agent for ME (the moderator) that turns the complete story into a line-by-line rule breakdown against Rule A, Rule B, and Rule C.**")
+st.markdown("**An agent for ME (the moderator) that turns the complete story into a context-aware, line-by-line rule breakdown against Rule A, Rule B, and Rule C.**")
 
-# Adult forum context banner
-st.caption("ℹ️ **Platform Scope:** Adult Site (consensual adult stories permitted). Moderation strictly enforces **Rule A (Interfaith)**, **Rule B (Underage under 18)**, and **Rule C (Rape, Gay, Gore, Doxxing, Caste)**.")
+# Read API credentials from Streamlit secrets
+api_key = st.secrets.get("AI_API_KEY", "demo-mode")
+base_url = st.secrets.get("AI_BASE_URL", "")
+model_name = st.secrets.get("AI_MODEL", "")
+
+if not api_key or api_key == "demo-mode":
+    st.warning("⚠️ **Offline Fallback Mode Active:** Currently using basic context rules. For full human-level AI context reading across all Indian languages, add your free Google Gemini API key (or OpenAI/DeepSeek key) in Streamlit **Secrets** (`AI_API_KEY`).")
+else:
+    st.success("🟢 **Context-Aware AI Connected:** Using real AI language understanding for human-level moderation.")
 
 # Upload story.txt directly from Downloads
 uploaded_file = st.file_uploader(
@@ -24,11 +30,13 @@ uploaded_file = st.file_uploader(
 
 # Sample loader
 sample_story_demo = (
-    "Title: Interfaith Romance in Delhi\n\n"
+    "Story Title: Interfaith Romance in Delhi\n"
+    "Thread Starter: SampleAuthor\n\n"
+    "--- Page 1 ---\n\n"
     "Priya was wearing her sacred mangalsutra while sitting in the room. "
     "She spoke with her neighbor Rohan about their secret relationship. "
     "Later, they had passionate consensual sex in the bedroom until morning. "
-    "If anyone wants more stories or cheap hotel rooms, call on WhatsApp +91-98765-43210. "
+    "Accha theek hai baba, she laughed, apni 15 saal ki teaching life mein maine aisa nahi socha tha. "
     "Her friend said this was forced sex and almost like rape."
 )
 
@@ -38,6 +46,7 @@ if "story_text" not in st.session_state:
 def load_sample():
     st.session_state["story_text"] = sample_story_demo
 
+run_clicked = False
 with st.expander("Or paste story text manually / test with a sample", expanded=False):
     col_btn, _ = st.columns([1, 4])
     with col_btn:
@@ -62,11 +71,11 @@ elif run_clicked:
         story_to_review = story_input
 
 if story_to_review:
-    with st.spinner("Reviewing story against internet duplicates, Rule A, Rule B, and Rule C..."):
-        results = run_agent(story_to_review)
+    with st.spinner("Reading story in full context against Rule A, Rule B, and Rule C..."):
+        results = run_agent(story_to_review, api_key=api_key, base_url=base_url, model=model_name)
 
     st.markdown("---")
-    
+
     # Summary metrics
     col1, col2, col3, col4 = st.columns(4)
     col1.metric("Total Infractions", results["total_violations"])
@@ -79,13 +88,11 @@ if story_to_review:
 
     report = results["final_report"]
 
-    # Display Sections
     for section_name in SECTIONS:
         with st.container(border=True):
             st.markdown(f"### {section_name}")
             if section_name in report:
-                content = report[section_name]
-                st.markdown(content)
+                st.markdown(report[section_name])
             else:
                 st.write("Not enough information")
 

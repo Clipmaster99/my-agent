@@ -15,8 +15,6 @@ SUPPORTED_LANGUAGES = [
 ]
 
 SECTIONS = [
-    "1. Internet Publication & Plagiarism Check",
-    "2. Overall Story Compliance Status",
-    "3. Line-by-Line Rule Breakage Review Table",
-    "4. Moderator Recommendation & Actionable Next Steps"
+    "1. Story Details & Overall Compliance Status",
+    "2. Line-by-Line Rule Breakage Review Table"
 ]
