@@ -186,7 +186,7 @@ def _call_openai_compatible(prompt_text: str, api_key: str, base_url: str, model
 def _analyze_with_real_ai(sentences: list, title: str, api_key: str, base_url: str, model: str, progress_callback=None) -> list:
     """Sends numbered story lines to the real AI model in context-preserving chunks."""
     use_gemini = api_key.startswith("AIza") or api_key.startswith("AQ.") or ("generativelanguage.googleapis.com" in (base_url or ""))
-    chunk_size = 450
+    chunk_size = 180
     all_violations = []
     total_chunks = max(1, (len(sentences) + chunk_size - 1) // chunk_size)
 
