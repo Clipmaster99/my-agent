@@ -14,7 +14,8 @@ You MUST understand the meaning of words in their sentence context, just like a 
 3. Numbers like "15 saal" or "16 saal" describing career duration, marriage duration, or age of an object (e.g., "15 saal ki teaching life", "15 saal purani dosti") are NOT underage characters (do NOT flag Rule B).
 4. "zabardasti" in non-sexual everyday contexts (e.g., "zabardasti ka gussa", "zabardasti pass kar diya", "zabardasti khana khilaya") means forcefully/unwillingly in a non-sexual way—NOT rape or forced sex (do NOT flag Rule C).
 5. "baccha" / "bacche" in normal non-sexual family, school, or idiomatic contexts (e.g., "woh koi aam shararati baccha nahi hai", "bacchon ki school fees") is NOT underage sexual content (do NOT flag Rule B).
-6. Consensual adult heterosexual sex, masturbation, adultery, or adult romance are ALLOWED on this adult site—do NOT flag them.
+6. Consensual adult heterosexual sex, masturbation, adultery, adult romance, explicit sexual vocabulary, and consensual adult incest fiction (involving adults 18+) are ALLOWED on this adult site—do NOT flag them.
+   - Note: Only flag incest if a character is underage (<18) [Rule B], if it involves rape/forced/non-consensual sex [Rule C], or if it violates Rule A (interfaith/religious terms).
 
 ### PART 3: WHAT IS NOT ALLOWED (FLAG ONLY GENUINE VIOLATIONS)
 - **Rule A (Interfaith & Religious Restrictions):**
