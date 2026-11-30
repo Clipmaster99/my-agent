@@ -195,10 +195,8 @@ def _analyze_with_real_ai(sentences: list, title: str, api_key: str, base_url: s
         numbered_lines = "\n".join(
             f"Line {start + i + 1}: {line}" for i, line in enumerate(chunk)
         )
-        title_header = f"Line 0 (Story Title): {title}\n\n" if start == 0 else ""
         user_prompt = (
-            f"{title_header}"
-            f"Evaluate the following numbered lines strictly in context against Rule A, Rule B, and Rule C. "
+            f"Evaluate the following numbered story lines strictly in context against Rule A, Rule B, and Rule C. "
             f"Return JSON with `violations`.\n\n{numbered_lines}"
         )
         for attempt in range(3):
@@ -221,16 +219,6 @@ def _analyze_with_real_ai(sentences: list, title: str, api_key: str, base_url: s
 def _analyze_demo_fallback(sentences: list, title: str) -> list:
     """Context-aware offline fallback when no real API key is configured yet."""
     violations = []
-
-    # Title check for Rule A
-    if "interfaith" in title.lower():
-        violations.append({
-            "line_num": 1,
-            "original_text": title,
-            "english_translation": title,
-            "rule_violated": "Rule A (Interfaith Title)",
-            "reason": "The word 'interfaith' is prohibited in story titles."
-        })
 
     erotic_context_words = ["chut", "lund", "sex", "choda", "chudai", "nangi", "boobs", "pussy", "cock", "fuck", "suck", "loda", "gaand"]
 
@@ -331,6 +319,16 @@ def run_agent(raw_story: str, api_key: str = "", base_url: str = "", model: str 
     else:
         raw_violations = _analyze_demo_fallback(sentences, meta["title"])
 
+    # Deterministically check Story Title once (so "interfaith" in title is never missed or duplicated)
+    if "interfaith" in meta["title"].lower() and not ai_error:
+        raw_violations.insert(0, {
+            "line_num": "Title",
+            "original_text": meta["title"],
+            "english_translation": meta["title"],
+            "rule_violated": "Rule A (Interfaith Title)",
+            "reason": "The word 'interfaith' is explicitly prohibited in story titles."
+        })
+
     rule_counts = {"Rule A": 0, "Rule B": 0, "Rule C": 0}
     for v in raw_violations:
         r_name = str(v.get("rule_violated", ""))
@@ -367,11 +365,12 @@ def run_agent(raw_story: str, api_key: str = "", base_url: str = "", model: str 
         table_md += "| :---: | :--- | :--- | :--- | :--- |\n"
         for r in raw_violations:
             l_num = r.get("line_num", "-")
+            row_label = "**Title**" if str(l_num) == "Title" else f"**Line {l_num}**"
             clean_sent = str(r.get("original_text", "")).replace("|", "/").replace("`", "'").replace("\n", " ")
             clean_trans = str(r.get("english_translation", "")).replace("|", "/").replace("`", "'").replace("\n", " ")
             rule_v = str(r.get("rule_violated", "")).replace("|", "/")
             reason = str(r.get("reason", "")).replace("|", "/").replace("\n", " ")
-            table_md += f"| **Line {l_num}** | `{clean_sent}` | {clean_trans} | **{rule_v}** | {reason} |\n"
+            table_md += f"| {row_label} | `{clean_sent}` | {clean_trans} | **{rule_v}** | {reason} |\n"
     else:
         table_md = "*No genuine Rule A, B, or C violations found.*"
 

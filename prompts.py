@@ -15,7 +15,8 @@ You MUST understand the meaning of words in their sentence context, just like a 
 4. "zabardasti" in non-sexual everyday contexts (e.g., "zabardasti ka gussa", "zabardasti pass kar diya", "zabardasti khana khilaya") means forcefully/unwillingly in a non-sexual way—NOT rape or forced sex (do NOT flag Rule C).
 5. "baccha" / "bacche" in normal non-sexual family, school, or idiomatic contexts (e.g., "woh koi aam shararati baccha nahi hai", "bacchon ki school fees") is NOT underage sexual content (do NOT flag Rule B).
 6. Consensual adult heterosexual sex, masturbation, adultery, adult romance, explicit sexual vocabulary, wife swapping, cuckolding, wife sharing, co-wife ("sout") tropes, broad-minded relationships, and consensual adult incest fiction (involving adults 18+) are ALLOWED on this adult site—do NOT flag them.
-   - Note: Only flag these if a character is underage (<18) [Rule B], if it involves rape/forced/non-consensual sex [Rule C], or if it genuinely violates Rule A (interfaith/religious terms used in erotic or degrading contexts). Do NOT stretch Rule A to cover non-religious words like "sout".
+   - Family/relationship words like "bhai" (brother), "behen" (sister), "beta" (son), "beti" (daughter), "maa" (mother), "baap" (father), "bhabhi", "chacha", "mama" in adult stories refer to ADULT characters by default. NEVER assume or guess "potentially underage" implications unless an explicit age under 18 or minor status (e.g., "14 years old", "schoolchild", "minor") is explicitly stated in the story.
+   - Note: Only flag these if a character is explicitly underage (<18) [Rule B], if it involves rape/forced/non-consensual sex [Rule C], or if it genuinely violates Rule A (interfaith/religious terms used in erotic or degrading contexts). Do NOT stretch Rule A to cover non-religious words like "sout".
 
 ### PART 3: WHAT IS NOT ALLOWED (FLAG ONLY GENUINE VIOLATIONS)
 - **Rule A (Interfaith & Religious Restrictions):**
