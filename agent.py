@@ -42,7 +42,12 @@ def parse_sentences(text: str) -> list:
         s = raw_line.strip()
         if not s:
             continue
-        if s.lower().startswith("thread starter:") or re.match(r'^---\s*page\s+\d+\s*---$', s, re.I):
+        if (
+            s.lower().startswith("story title:")
+            or s.lower().startswith("title:")
+            or s.lower().startswith("thread starter:")
+            or re.match(r'^---\s*page\s+\d+\s*---$', s, re.I)
+        ):
             continue
         # Split long paragraphs into sentences cleanly
         parts = [p.strip() for p in re.split(r'(?<=[\.।!?])\s+', s) if p.strip()]
@@ -190,8 +195,9 @@ def _analyze_with_real_ai(sentences: list, title: str, api_key: str, base_url: s
         numbered_lines = "\n".join(
             f"Line {start + i + 1}: {line}" for i, line in enumerate(chunk)
         )
+        title_header = f"Line 0 (Story Title): {title}\n\n" if start == 0 else ""
         user_prompt = (
-            f"Story Title: {title}\n\n"
+            f"{title_header}"
             f"Evaluate the following numbered lines strictly in context against Rule A, Rule B, and Rule C. "
             f"Return JSON with `violations`.\n\n{numbered_lines}"
         )
