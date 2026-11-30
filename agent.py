@@ -59,13 +59,46 @@ def _extract_json_from_text(text: str) -> dict:
     return json.loads(cleaned)
 
 
+_MODEL_CACHE = {}
+
+
+def _discover_gemini_models(api_key: str) -> list:
+    """Queries Google's live models endpoint so retired model names never cause 404s."""
+    if api_key in _MODEL_CACHE:
+        return _MODEL_CACHE[api_key]
+    preferred = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.5-flash"]
+    try:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}"
+        req = urllib.request.Request(url, method="GET")
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        live_flash = []
+        for m in data.get("models", []):
+            name = m.get("name", "").replace("models/", "")
+            methods = m.get("supportedGenerationMethods", [])
+            if "generateContent" not in methods:
+                continue
+            low = name.lower()
+            if "gemini" in low and "flash" in low and not any(bad in low for bad in ("tts", "image", "audio", "live", "thinking", "2.0", "1.5", "2.5")):
+                live_flash.append(name)
+        if live_flash:
+            # Put preferred models first if they are in the live list, then the rest
+            ordered = [p for p in preferred if p in live_flash]
+            for name in sorted(live_flash, reverse=True):
+                if name not in ordered:
+                    ordered.append(name)
+            _MODEL_CACHE[api_key] = ordered
+            return ordered
+    except Exception:
+        pass
+    return preferred
+
+
 def _call_gemini(prompt_text: str, api_key: str, model: str) -> list:
-    """Calls Google Gemini REST API using standard library urllib with model fallback on 503."""
-    primary = model if (model and "gemini" in model.lower()) else "gemini-3.8-flash"
-    candidates = [primary]
-    for fallback in ("gemini-3.8-flash-lite", "gemini-2.5-flash-lite"):
-        if fallback not in candidates:
-            candidates.append(fallback)
+    """Calls Google Gemini REST API using live-discovered models with retry/fallback."""
+    candidates = list(_discover_gemini_models(api_key))
+    if model and "gemini" in model.lower() and model not in candidates:
+        candidates.insert(0, model)
 
     payload = {
         "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
