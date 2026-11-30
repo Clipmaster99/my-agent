@@ -183,6 +183,49 @@ def _call_openai_compatible(prompt_text: str, api_key: str, base_url: str, model
     return parsed.get("violations", [])
 
 
+_RULE_A_CANDIDATE_TERMS = [
+    "halala", "halaala", "molvi", "maulvi", "nikaah", "nikah", "talaq",
+    "chamdi", "chamadi", "katwa", "katta hua", "mulla", "allah", "namaz",
+    "quran", "masjid", "ramadan", "hijab", "burkha", "pujari", "pandit",
+    "bhagwan", "mangalsutra", "ramayan", "geeta", "janeu", "sanskari",
+    "pakeeza", "pakiza", "bismillah"
+]
+
+
+def _verify_rule_a_candidates(sentences: list, already_flagged_lines: set, use_gemini: bool, api_key: str, base_url: str, model: str) -> list:
+    """Focused second-pass check on Rule A candidate lines with surrounding context so none are skimmed over."""
+    candidate_blocks = []
+    for idx, line in enumerate(sentences, start=1):
+        if idx in already_flagged_lines:
+            continue
+        low = line.lower()
+        if any(term in low for term in _RULE_A_CANDIDATE_TERMS):
+            prev_line = f"[Context before]: {sentences[idx - 2]}" if idx >= 2 else ""
+            next_line = f"[Context after]: {sentences[idx]}" if idx < len(sentences) else ""
+            block = "\n".join(p for p in [prev_line, f"Line {idx}: {line}", next_line] if p)
+            candidate_blocks.append(block)
+
+    if not candidate_blocks:
+        return []
+
+    found = []
+    for start in range(0, len(candidate_blocks), 25):
+        batch = "\n---\n".join(candidate_blocks[start:start + 25])
+        prompt = (
+            "FOCUSED RULE A CONTEXT CHECK:\n"
+            "Inspect ONLY the numbered `Line N:` entries below (using `[Context before]` / `[Context after]` to understand meaning). "
+            "Flag a line ONLY if it uses a religious/ritual/slur term (like halala, molvi, nikaah, talaq, chamadi wala, katwa, mangalsutra, etc.) "
+            "in an erotic, sexual plot-device, or degrading religious context under Rule A. "
+            "Do NOT flag innocent non-religious idioms (like credit card 'paise katwa liye' or casual 'theek hai baba').\n"
+            "Return JSON with `violations`.\n\n" + batch
+        )
+        if use_gemini:
+            found.extend(_call_gemini(prompt, api_key, model))
+        else:
+            found.extend(_call_openai_compatible(prompt, api_key, base_url, model))
+    return found
+
+
 def _analyze_with_real_ai(sentences: list, title: str, api_key: str, base_url: str, model: str, progress_callback=None) -> list:
     """Sends numbered story lines to the real AI model in context-preserving chunks."""
     use_gemini = api_key.startswith("AIza") or api_key.startswith("AQ.") or ("generativelanguage.googleapis.com" in (base_url or ""))
@@ -199,6 +242,7 @@ def _analyze_with_real_ai(sentences: list, title: str, api_key: str, base_url: s
         )
         user_prompt = (
             f"Evaluate the following numbered story lines strictly in context against Rule A, Rule B, and Rule C. "
+            f"Remember: adult incest (like mother-son or brother-sister) is ALLOWED and must NOT be flagged under Rule B. "
             f"Return JSON with `violations`.\n\n{numbered_lines}"
         )
         if use_gemini:
@@ -207,7 +251,29 @@ def _analyze_with_real_ai(sentences: list, title: str, api_key: str, base_url: s
             violations = _call_openai_compatible(user_prompt, api_key, base_url, model)
         all_violations.extend(violations)
 
-    return all_violations
+    # Focused Rule A second-pass so religious/ritual terms (chamadi wala, molvi, halala, etc.) are never missed
+    flagged_nums = {v.get("line_num") for v in all_violations if isinstance(v.get("line_num"), int)}
+    extra_rule_a = _verify_rule_a_candidates(sentences, flagged_nums, use_gemini, api_key, base_url, model)
+    all_violations.extend(extra_rule_a)
+
+    # Filter out accidental adult-incest Rule B false alarms and deduplicate by line_num
+    cleaned = []
+    seen_lines = set()
+    for v in all_violations:
+        rule_str = str(v.get("rule_violated", "")).lower()
+        reason_str = str(v.get("reason", "")).lower()
+        if "rule b" in rule_str and "incest" in (rule_str + " " + reason_str) and not any(
+            age_cue in reason_str for age_cue in ("under 18", "below 18", "minor", "child", "school", "13", "14", "15", "16", "17")
+        ):
+            continue
+        l_num = v.get("line_num")
+        if l_num in seen_lines:
+            continue
+        seen_lines.add(l_num)
+        cleaned.append(v)
+
+    cleaned.sort(key=lambda x: int(x["line_num"]) if str(x.get("line_num", "")).isdigit() else 0)
+    return cleaned
 
 
 def _analyze_demo_fallback(sentences: list, title: str) -> list:
