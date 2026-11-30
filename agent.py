@@ -121,7 +121,7 @@ def _call_gemini(prompt_text: str, api_key: str, model: str) -> list:
                     headers={"Content-Type": "application/json"},
                     method="POST"
                 )
-                with urllib.request.urlopen(req, timeout=90) as resp:
+                with urllib.request.urlopen(req, timeout=180) as resp:
                     body = json.loads(resp.read().decode("utf-8"))
                 raw_text = body["candidates"][0]["content"]["parts"][0]["text"]
                 parsed = _extract_json_from_text(raw_text)
@@ -135,6 +135,12 @@ def _call_gemini(prompt_text: str, api_key: str, model: str) -> list:
                     # Try the next fallback model
                     break
                 raise
+            except (TimeoutError, urllib.error.URLError, OSError) as e:
+                last_err = e
+                if attempt < 2:
+                    time.sleep(2 * (attempt + 1))
+                    continue
+                break
     if last_err:
         raise last_err
     return []
@@ -176,7 +182,7 @@ def _call_openai_compatible(prompt_text: str, api_key: str, base_url: str, model
 def _analyze_with_real_ai(sentences: list, title: str, api_key: str, base_url: str, model: str) -> list:
     """Sends numbered story lines to the real AI model in context-preserving chunks."""
     use_gemini = api_key.startswith("AIza") or api_key.startswith("AQ.") or ("generativelanguage.googleapis.com" in (base_url or ""))
-    chunk_size = 600
+    chunk_size = 200
     all_violations = []
 
     for start in range(0, len(sentences), chunk_size):
