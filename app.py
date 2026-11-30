@@ -71,8 +71,20 @@ elif run_clicked:
         story_to_review = story_input
 
 if story_to_review:
-    with st.spinner("Reading story in full context against Rule A, Rule B, and Rule C..."):
-        results = run_agent(story_to_review, api_key=api_key, base_url=base_url, model=model_name)
+    progress_bar = st.progress(0, text="Starting context-aware review...")
+
+    def update_progress(current_batch, total_batches):
+        pct = min(1.0, (current_batch - 1) / max(1, total_batches))
+        progress_bar.progress(pct, text=f"Reviewing batch {current_batch} of {total_batches} against Rule A, Rule B, and Rule C...")
+
+    results = run_agent(
+        story_to_review,
+        api_key=api_key,
+        base_url=base_url,
+        model=model_name,
+        progress_callback=update_progress
+    )
+    progress_bar.progress(1.0, text="Review complete!")
 
     st.markdown("---")
 

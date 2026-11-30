@@ -116,9 +116,9 @@ def _call_gemini(prompt_text: str, api_key: str, model: str) -> list:
     encoded = json.dumps(payload).encode("utf-8")
 
     last_err = None
-    for gemini_model in candidates:
+    for gemini_model in candidates[:2]:
         endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent?key={api_key}"
-        for attempt in range(3):
+        for attempt in range(2):
             try:
                 req = urllib.request.Request(
                     endpoint,
@@ -126,24 +126,23 @@ def _call_gemini(prompt_text: str, api_key: str, model: str) -> list:
                     headers={"Content-Type": "application/json"},
                     method="POST"
                 )
-                with urllib.request.urlopen(req, timeout=180) as resp:
+                with urllib.request.urlopen(req, timeout=60) as resp:
                     body = json.loads(resp.read().decode("utf-8"))
                 raw_text = body["candidates"][0]["content"]["parts"][0]["text"]
                 parsed = _extract_json_from_text(raw_text)
                 return parsed.get("violations", [])
             except urllib.error.HTTPError as e:
                 last_err = e
-                if e.code in (429, 500, 503) and attempt < 2:
-                    time.sleep(3 * (attempt + 1))
+                if e.code in (429, 500, 503) and attempt == 0:
+                    time.sleep(2)
                     continue
                 if e.code in (404, 429, 500, 503):
-                    # Try the next fallback model
                     break
                 raise
             except (TimeoutError, urllib.error.URLError, OSError) as e:
                 last_err = e
-                if attempt < 2:
-                    time.sleep(2 * (attempt + 1))
+                if attempt == 0:
+                    time.sleep(2)
                     continue
                 break
     if last_err:
@@ -184,13 +183,16 @@ def _call_openai_compatible(prompt_text: str, api_key: str, base_url: str, model
     return parsed.get("violations", [])
 
 
-def _analyze_with_real_ai(sentences: list, title: str, api_key: str, base_url: str, model: str) -> list:
+def _analyze_with_real_ai(sentences: list, title: str, api_key: str, base_url: str, model: str, progress_callback=None) -> list:
     """Sends numbered story lines to the real AI model in context-preserving chunks."""
     use_gemini = api_key.startswith("AIza") or api_key.startswith("AQ.") or ("generativelanguage.googleapis.com" in (base_url or ""))
-    chunk_size = 200
+    chunk_size = 450
     all_violations = []
+    total_chunks = max(1, (len(sentences) + chunk_size - 1) // chunk_size)
 
-    for start in range(0, len(sentences), chunk_size):
+    for chunk_idx, start in enumerate(range(0, len(sentences), chunk_size), start=1):
+        if progress_callback:
+            progress_callback(chunk_idx, total_chunks)
         chunk = sentences[start:start + chunk_size]
         numbered_lines = "\n".join(
             f"Line {start + i + 1}: {line}" for i, line in enumerate(chunk)
@@ -199,19 +201,11 @@ def _analyze_with_real_ai(sentences: list, title: str, api_key: str, base_url: s
             f"Evaluate the following numbered story lines strictly in context against Rule A, Rule B, and Rule C. "
             f"Return JSON with `violations`.\n\n{numbered_lines}"
         )
-        for attempt in range(3):
-            try:
-                if use_gemini:
-                    violations = _call_gemini(user_prompt, api_key, model)
-                else:
-                    violations = _call_openai_compatible(user_prompt, api_key, base_url, model)
-                all_violations.extend(violations)
-                break
-            except urllib.error.HTTPError as e:
-                if e.code == 429 and attempt < 2:
-                    time.sleep(4 * (attempt + 1))
-                    continue
-                raise
+        if use_gemini:
+            violations = _call_gemini(user_prompt, api_key, model)
+        else:
+            violations = _call_openai_compatible(user_prompt, api_key, base_url, model)
+        all_violations.extend(violations)
 
     return all_violations
 
@@ -298,7 +292,7 @@ def _analyze_demo_fallback(sentences: list, title: str) -> list:
     return violations
 
 
-def run_agent(raw_story: str, api_key: str = "", base_url: str = "", model: str = "") -> dict:
+def run_agent(raw_story: str, api_key: str = "", base_url: str = "", model: str = "", progress_callback=None) -> dict:
     """Main pipeline evaluating the complete story with context-aware AI."""
     meta = extract_story_metadata(raw_story)
     sentences = parse_sentences(raw_story)
@@ -308,7 +302,9 @@ def run_agent(raw_story: str, api_key: str = "", base_url: str = "", model: str 
 
     if using_real_ai:
         try:
-            raw_violations = _analyze_with_real_ai(sentences, meta["title"], api_key, base_url, model)
+            raw_violations = _analyze_with_real_ai(
+                sentences, meta["title"], api_key, base_url, model, progress_callback=progress_callback
+            )
         except urllib.error.HTTPError as e:
             err_body = e.read().decode("utf-8", errors="replace")
             ai_error = f"AI API Error ({e.code}): {err_body}"
