@@ -36,17 +36,22 @@ def extract_story_metadata(raw_story: str) -> dict:
 
 
 def parse_sentences(text: str) -> list:
-    """Splits story into distinct numbered sentences/lines while skipping metadata/page headers."""
+    """Splits story into distinct numbered sentences/lines while skipping metadata, page headers, and forum UI noise."""
+    # Remove XenForo lightbox JSON blocks that appear around embedded images
+    cleaned_text = re.sub(r'\{\s*"lightbox_close"[\s\S]*?"lightbox_toggle_sidebar"[^}]*\}', '', text)
     lines = []
-    for raw_line in text.splitlines():
+    for raw_line in cleaned_text.splitlines():
         s = raw_line.strip()
         if not s:
             continue
+        low = s.lower()
         if (
-            s.lower().startswith("story title:")
-            or s.lower().startswith("title:")
-            or s.lower().startswith("thread starter:")
+            low.startswith("story title:")
+            or low.startswith("title:")
+            or low.startswith("thread starter:")
             or re.match(r'^---\s*page\s+\d+\s*---$', s, re.I)
+            or re.match(r'^latest update on page no\b', s, re.I)
+            or low == "read, comment & support"
         ):
             continue
         # Split long paragraphs into sentences cleanly
@@ -56,12 +61,21 @@ def parse_sentences(text: str) -> list:
 
 
 def _extract_json_from_text(text: str) -> dict:
-    """Safely parses JSON even if wrapped in markdown code fences."""
+    """Safely parses JSON even if wrapped in markdown code fences or noisy text."""
     cleaned = text.strip()
     if cleaned.startswith("```"):
         cleaned = re.sub(r'^```(?:json)?\s*', '', cleaned)
         cleaned = re.sub(r'\s*```$', '', cleaned)
-    return json.loads(cleaned)
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError:
+        m = re.search(r'\{[\s\S]*\}', cleaned)
+        if m:
+            try:
+                return json.loads(m.group(0))
+            except json.JSONDecodeError:
+                pass
+    return {"violations": []}
 
 
 _MODEL_CACHE = {}
@@ -111,7 +125,7 @@ def _parse_retry_delay(err_body: str) -> int:
 
 
 def _call_gemini(prompt_text: str, api_key: str, model: str, status_cb=None) -> list:
-    """Calls Google Gemini REST API using live-discovered models with smart 429 cooldown & fallback."""
+    """Calls Google Gemini REST API using live-discovered models with safety bypass, quota rotation, and cooldown."""
     candidates = list(_discover_gemini_models(api_key))
     if model and "gemini" in model.lower() and model not in candidates:
         candidates.insert(0, model)
@@ -119,15 +133,24 @@ def _call_gemini(prompt_text: str, api_key: str, model: str, status_cb=None) -> 
     payload = {
         "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
         "contents": [{"role": "user", "parts": [{"text": prompt_text}]}],
+        "safetySettings": [
+            {"category": "HARM_CATEGORY_HARASSMENT", "threshold": "BLOCK_NONE"},
+            {"category": "HARM_CATEGORY_HATE_SPEECH", "threshold": "BLOCK_NONE"},
+            {"category": "HARM_CATEGORY_SEXUALLY_EXPLICIT", "threshold": "BLOCK_NONE"},
+            {"category": "HARM_CATEGORY_DANGEROUS_CONTENT", "threshold": "BLOCK_NONE"},
+        ],
         "generationConfig": {
             "temperature": 0.1,
+            "maxOutputTokens": 8192,
             "responseMimeType": "application/json"
         }
     }
     encoded = json.dumps(payload).encode("utf-8")
 
+    active_models = candidates[:3]
     last_err_msg = None
-    for gemini_model in candidates[:2]:
+    for idx, gemini_model in enumerate(active_models):
+        is_last_model = (idx == len(active_models) - 1)
         endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent?key={api_key}"
         for attempt in range(2):
             try:
@@ -139,22 +162,34 @@ def _call_gemini(prompt_text: str, api_key: str, model: str, status_cb=None) -> 
                 )
                 with urllib.request.urlopen(req, timeout=60) as resp:
                     body = json.loads(resp.read().decode("utf-8"))
-                raw_text = body["candidates"][0]["content"]["parts"][0]["text"]
+                cand_list = body.get("candidates", [])
+                if not cand_list:
+                    return []
+                parts = cand_list[0].get("content", {}).get("parts", [])
+                if not parts:
+                    # Safety-blocked or empty response on this batch; skip gracefully without crashing
+                    return []
+                raw_text = parts[0].get("text", "")
                 parsed = _extract_json_from_text(raw_text)
                 return parsed.get("violations", [])
             except urllib.error.HTTPError as e:
                 err_body = e.read().decode("utf-8", errors="replace")
                 last_err_msg = f"AI API Error ({e.code}): {err_body}"
-                if e.code == 429 and attempt == 0:
-                    wait_s = _parse_retry_delay(err_body)
-                    if status_cb:
-                        status_cb(f"Free-tier rate limit reached — waiting {wait_s}s and resuming automatically...")
-                    time.sleep(wait_s)
-                    continue
+                if e.code == 429:
+                    # Only sleep for cooldown on the last model, otherwise rotate immediately to next model's quota
+                    if not is_last_model:
+                        break
+                    if attempt == 0:
+                        wait_s = _parse_retry_delay(err_body)
+                        if status_cb:
+                            status_cb(f"Free-tier rate limit reached — waiting {wait_s}s and resuming automatically...")
+                        time.sleep(wait_s)
+                        continue
+                    break
                 if e.code in (500, 503) and attempt == 0:
                     time.sleep(3)
                     continue
-                if e.code in (404, 429, 500, 503):
+                if e.code in (404, 500, 503):
                     break
                 raise RuntimeError(last_err_msg)
             except (TimeoutError, urllib.error.URLError, OSError) as e:

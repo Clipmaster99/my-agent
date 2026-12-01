@@ -1,3 +1,4 @@
+import hashlib
 import streamlit as st
 from agent import run_agent
 from demo import SECTIONS
@@ -70,22 +71,31 @@ elif run_clicked:
     else:
         story_to_review = story_input
 
+if "review_cache" not in st.session_state:
+    st.session_state["review_cache"] = {}
+
 if story_to_review:
-    progress_bar = st.progress(0, text="Starting context-aware review...")
+    story_hash = hashlib.sha256((story_to_review + "|" + str(api_key[:8])).encode("utf-8")).hexdigest()
+    if story_hash in st.session_state["review_cache"]:
+        results = st.session_state["review_cache"][story_hash]
+    else:
+        progress_bar = st.progress(0, text="Starting context-aware review...")
 
-    def update_progress(current_batch, total_batches, custom_msg=None):
-        pct = min(1.0, (current_batch - 1) / max(1, total_batches))
-        text = custom_msg if custom_msg else f"Reviewing batch {current_batch} of {total_batches} against Rule A, Rule B, and Rule C..."
-        progress_bar.progress(pct, text=text)
+        def update_progress(current_batch, total_batches, custom_msg=None):
+            pct = min(1.0, (current_batch - 1) / max(1, total_batches))
+            text = custom_msg if custom_msg else f"Reviewing batch {current_batch} of {total_batches} against Rule A, Rule B, and Rule C..."
+            progress_bar.progress(pct, text=text)
 
-    results = run_agent(
-        story_to_review,
-        api_key=api_key,
-        base_url=base_url,
-        model=model_name,
-        progress_callback=update_progress
-    )
-    progress_bar.progress(1.0, text="Review complete!")
+        results = run_agent(
+            story_to_review,
+            api_key=api_key,
+            base_url=base_url,
+            model=model_name,
+            progress_callback=update_progress
+        )
+        progress_bar.progress(1.0, text="Review complete!")
+        if not results.get("ai_error"):
+            st.session_state["review_cache"][story_hash] = results
 
     st.markdown("---")
 
