@@ -73,9 +73,10 @@ elif run_clicked:
 if story_to_review:
     progress_bar = st.progress(0, text="Starting context-aware review...")
 
-    def update_progress(current_batch, total_batches):
+    def update_progress(current_batch, total_batches, custom_msg=None):
         pct = min(1.0, (current_batch - 1) / max(1, total_batches))
-        progress_bar.progress(pct, text=f"Reviewing batch {current_batch} of {total_batches} against Rule A, Rule B, and Rule C...")
+        text = custom_msg if custom_msg else f"Reviewing batch {current_batch} of {total_batches} against Rule A, Rule B, and Rule C..."
+        progress_bar.progress(pct, text=text)
 
     results = run_agent(
         story_to_review,

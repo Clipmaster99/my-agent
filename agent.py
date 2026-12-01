@@ -99,8 +99,19 @@ def _discover_gemini_models(api_key: str) -> list:
     return preferred
 
 
-def _call_gemini(prompt_text: str, api_key: str, model: str) -> list:
-    """Calls Google Gemini REST API using live-discovered models with retry/fallback."""
+def _parse_retry_delay(err_body: str) -> int:
+    """Extracts Google's requested retry delay in seconds from a 429 error body."""
+    m = re.search(r'retry in\s+(\d+(?:\.\d+)?)s', err_body, re.I)
+    if m:
+        return min(75, max(5, int(float(m.group(1))) + 2))
+    m2 = re.search(r'"retryDelay"\s*:\s*"(\d+)s"', err_body)
+    if m2:
+        return min(75, max(5, int(m2.group(1)) + 2))
+    return 58
+
+
+def _call_gemini(prompt_text: str, api_key: str, model: str, status_cb=None) -> list:
+    """Calls Google Gemini REST API using live-discovered models with smart 429 cooldown & fallback."""
     candidates = list(_discover_gemini_models(api_key))
     if model and "gemini" in model.lower() and model not in candidates:
         candidates.insert(0, model)
@@ -115,7 +126,7 @@ def _call_gemini(prompt_text: str, api_key: str, model: str) -> list:
     }
     encoded = json.dumps(payload).encode("utf-8")
 
-    last_err = None
+    last_err_msg = None
     for gemini_model in candidates[:2]:
         endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent?key={api_key}"
         for attempt in range(2):
@@ -132,21 +143,28 @@ def _call_gemini(prompt_text: str, api_key: str, model: str) -> list:
                 parsed = _extract_json_from_text(raw_text)
                 return parsed.get("violations", [])
             except urllib.error.HTTPError as e:
-                last_err = e
-                if e.code in (429, 500, 503) and attempt == 0:
-                    time.sleep(2)
+                err_body = e.read().decode("utf-8", errors="replace")
+                last_err_msg = f"AI API Error ({e.code}): {err_body}"
+                if e.code == 429 and attempt == 0:
+                    wait_s = _parse_retry_delay(err_body)
+                    if status_cb:
+                        status_cb(f"Free-tier rate limit reached — waiting {wait_s}s and resuming automatically...")
+                    time.sleep(wait_s)
+                    continue
+                if e.code in (500, 503) and attempt == 0:
+                    time.sleep(3)
                     continue
                 if e.code in (404, 429, 500, 503):
                     break
-                raise
+                raise RuntimeError(last_err_msg)
             except (TimeoutError, urllib.error.URLError, OSError) as e:
-                last_err = e
+                last_err_msg = f"AI Connection Error: {str(e)}"
                 if attempt == 0:
                     time.sleep(2)
                     continue
                 break
-    if last_err:
-        raise last_err
+    if last_err_msg:
+        raise RuntimeError(last_err_msg)
     return []
 
 
@@ -192,7 +210,7 @@ _RULE_A_CANDIDATE_TERMS = [
 ]
 
 
-def _verify_rule_a_candidates(sentences: list, already_flagged_lines: set, use_gemini: bool, api_key: str, base_url: str, model: str) -> list:
+def _verify_rule_a_candidates(sentences: list, already_flagged_lines: set, use_gemini: bool, api_key: str, base_url: str, model: str, status_cb=None) -> list:
     """Focused second-pass check on Rule A candidate lines with surrounding context so none are skimmed over."""
     candidate_blocks = []
     for idx, line in enumerate(sentences, start=1):
@@ -220,7 +238,7 @@ def _verify_rule_a_candidates(sentences: list, already_flagged_lines: set, use_g
             "Return JSON with `violations`.\n\n" + batch
         )
         if use_gemini:
-            found.extend(_call_gemini(prompt, api_key, model))
+            found.extend(_call_gemini(prompt, api_key, model, status_cb=status_cb))
         else:
             found.extend(_call_openai_compatible(prompt, api_key, base_url, model))
     return found
@@ -229,13 +247,18 @@ def _verify_rule_a_candidates(sentences: list, already_flagged_lines: set, use_g
 def _analyze_with_real_ai(sentences: list, title: str, api_key: str, base_url: str, model: str, progress_callback=None) -> list:
     """Sends numbered story lines to the real AI model in context-preserving chunks."""
     use_gemini = api_key.startswith("AIza") or api_key.startswith("AQ.") or ("generativelanguage.googleapis.com" in (base_url or ""))
-    chunk_size = 180
+    chunk_size = 300
     all_violations = []
     total_chunks = max(1, (len(sentences) + chunk_size - 1) // chunk_size)
 
     for chunk_idx, start in enumerate(range(0, len(sentences), chunk_size), start=1):
         if progress_callback:
-            progress_callback(chunk_idx, total_chunks)
+            progress_callback(chunk_idx, total_chunks, None)
+
+        def status_cb(msg):
+            if progress_callback:
+                progress_callback(chunk_idx, total_chunks, msg)
+
         chunk = sentences[start:start + chunk_size]
         numbered_lines = "\n".join(
             f"Line {start + i + 1}: {line}" for i, line in enumerate(chunk)
@@ -246,14 +269,25 @@ def _analyze_with_real_ai(sentences: list, title: str, api_key: str, base_url: s
             f"Return JSON with `violations`.\n\n{numbered_lines}"
         )
         if use_gemini:
-            violations = _call_gemini(user_prompt, api_key, model)
+            violations = _call_gemini(user_prompt, api_key, model, status_cb=status_cb)
         else:
             violations = _call_openai_compatible(user_prompt, api_key, base_url, model)
         all_violations.extend(violations)
 
+        # Pace requests on long stories (>10 batches) so we stay under Google's 15 RPM free-tier limit
+        if use_gemini and total_chunks > 10 and chunk_idx < total_chunks:
+            time.sleep(3.5)
+
     # Focused Rule A second-pass so religious/ritual terms (chamadi wala, molvi, halala, etc.) are never missed
     flagged_nums = {v.get("line_num") for v in all_violations if isinstance(v.get("line_num"), int)}
-    extra_rule_a = _verify_rule_a_candidates(sentences, flagged_nums, use_gemini, api_key, base_url, model)
+
+    def second_pass_cb(msg):
+        if progress_callback:
+            progress_callback(total_chunks, total_chunks, msg)
+
+    extra_rule_a = _verify_rule_a_candidates(
+        sentences, flagged_nums, use_gemini, api_key, base_url, model, status_cb=second_pass_cb
+    )
     all_violations.extend(extra_rule_a)
 
     # Filter out accidental adult-incest Rule B false alarms and deduplicate by line_num
