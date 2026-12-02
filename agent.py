@@ -19,8 +19,9 @@ FORMAT = {
 
 
 def extract_story_metadata(raw_story: str) -> dict:
-    """Extracts Story Title and Thread Starter (TS) if present at the top of story.txt."""
+    """Extracts Story Title, Story Link, and Thread Starter (TS) if present at the top of story.txt."""
     title = "Not provided"
+    story_link = ""
     ts_name = "Not provided"
 
     for line in raw_story.splitlines()[:10]:
@@ -29,10 +30,12 @@ def extract_story_metadata(raw_story: str) -> dict:
             title = stripped.split(":", 1)[1].strip() or "Not provided"
         elif stripped.lower().startswith("title:"):
             title = stripped.split(":", 1)[1].strip() or "Not provided"
+        elif stripped.lower().startswith("story link:"):
+            story_link = stripped.split(":", 1)[1].strip()
         elif stripped.lower().startswith("thread starter:"):
             ts_name = stripped.split(":", 1)[1].strip() or "Not provided"
 
-    return {"title": title, "thread_starter": ts_name}
+    return {"title": title, "story_link": story_link, "thread_starter": ts_name}
 
 
 def parse_sentences(text: str) -> list:
@@ -48,6 +51,7 @@ def parse_sentences(text: str) -> list:
         if (
             low.startswith("story title:")
             or low.startswith("title:")
+            or low.startswith("story link:")
             or low.startswith("thread starter:")
             or re.match(r'^---\s*page\s+\d+\s*---$', s, re.I)
             or re.match(r'^latest update on page no\b', s, re.I)
