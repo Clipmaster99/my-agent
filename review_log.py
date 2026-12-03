@@ -55,12 +55,13 @@ def load_review_log(github_token: str = "") -> list:
     return []
 
 
-def append_review_entry(title: str, story_link: str, ts_name: str, github_token: str = "") -> bool:
+def append_review_entry(title: str, story_link: str, ts_name: str, language: str = "Not provided", github_token: str = "") -> bool:
     """Appends one new reviewed story entry sequentially without disturbing the main app."""
     now_ist = datetime.now(IST).strftime("%d-%b-%Y %I:%M %p")
     clean_title = (title or "Untitled Story").strip()
     clean_link = (story_link or "").strip()
     clean_ts = (ts_name or "Not provided").strip()
+    clean_lang = (language or "Not provided").strip()
 
     if github_token:
         try:
@@ -71,6 +72,7 @@ def append_review_entry(title: str, story_link: str, ts_name: str, github_token:
                 "title": clean_title,
                 "story_link": clean_link,
                 "ts_name": clean_ts,
+                "language": clean_lang,
                 "review_date": now_ist
             })
             encoded_b64 = base64.b64encode(
@@ -102,6 +104,7 @@ def append_review_entry(title: str, story_link: str, ts_name: str, github_token:
             "title": clean_title,
             "story_link": clean_link,
             "ts_name": clean_ts,
+            "language": clean_lang,
             "review_date": now_ist
         })
         with open(LOCAL_FALLBACK, "w", encoding="utf-8") as f:

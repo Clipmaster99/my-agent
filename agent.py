@@ -18,8 +18,43 @@ FORMAT = {
 }
 
 
+def detect_language(raw_story: str) -> str:
+    """Detects the primary language of the story (including Regional Indian scripts like Urdu, Kannada, etc.)."""
+    sample = raw_story[:6000]
+    counts = {
+        "Urdu (Regional)": sum(1 for c in sample if '\u0600' <= c <= '\u06FF'),
+        "Kannada (Regional)": sum(1 for c in sample if '\u0C80' <= c <= '\u0CFF'),
+        "Malayalam (Regional)": sum(1 for c in sample if '\u0D00' <= c <= '\u0D7F'),
+        "Gujarati (Regional)": sum(1 for c in sample if '\u0A80' <= c <= '\u0AFF'),
+        "Odia (Regional)": sum(1 for c in sample if '\u0B00' <= c <= '\u0B7F'),
+        "Telugu": sum(1 for c in sample if '\u0C00' <= c <= '\u0C7F'),
+        "Tamil": sum(1 for c in sample if '\u0B80' <= c <= '\u0BFF'),
+        "Punjabi": sum(1 for c in sample if '\u0A00' <= c <= '\u0A7F'),
+        "Bengali": sum(1 for c in sample if '\u0980' <= c <= '\u09FF'),
+        "Devanagari": sum(1 for c in sample if '\u0900' <= c <= '\u097F'),
+    }
+    top_lang, top_cnt = max(counts.items(), key=lambda x: x[1])
+    if top_cnt >= 10:
+        if top_lang == "Devanagari":
+            if any(w in sample for w in ("आहे", "माझी", "त्याने", "तुम्ही", "झालं", "नाही")):
+                return "Marathi"
+            return "Hindi"
+        return top_lang
+
+    low = sample.lower()
+    hinglish_hits = sum(
+        1 for w in ("maine", "mera", "meri", "bohot", "nahi", "hain", "kuch", "aaj", "chut", "lund", "ammi", "abbu", "chachi", "bhabhi", "didi")
+        if re.search(rf'\b{w}\b', low)
+    )
+    if hinglish_hits >= 2:
+        return "Hinglish"
+    if any(w in low for w in ("the", "and", "with", "that", "this", "she", "her", "his")):
+        return "English"
+    return "Regional"
+
+
 def extract_story_metadata(raw_story: str) -> dict:
-    """Extracts Story Title, Story Link, and Thread Starter (TS) if present at the top of story.txt."""
+    """Extracts Story Title, Story Link, Thread Starter (TS), and Language."""
     title = "Not provided"
     story_link = ""
     ts_name = "Not provided"
@@ -35,7 +70,12 @@ def extract_story_metadata(raw_story: str) -> dict:
         elif stripped.lower().startswith("thread starter:"):
             ts_name = stripped.split(":", 1)[1].strip() or "Not provided"
 
-    return {"title": title, "story_link": story_link, "thread_starter": ts_name}
+    return {
+        "title": title,
+        "story_link": story_link,
+        "thread_starter": ts_name,
+        "language": detect_language(raw_story)
+    }
 
 
 def parse_sentences(text: str) -> list:
@@ -241,7 +281,7 @@ def _call_openai_compatible(prompt_text: str, api_key: str, base_url: str, model
 
 
 _RULE_A_CANDIDATE_TERMS = [
-    "halala", "halaala", "molvi", "maulvi", "nikaah", "nikah", "talaq",
+    "halala", "halaala", "molvi", "maulvi",
     "chamdi", "chamadi", "katwa", "katta hua", "mulla", "allah", "namaz",
     "quran", "masjid", "ramadan", "hijab", "burkha", "pujari", "pandit",
     "bhagwan", "mangalsutra", "ramayan", "geeta", "janeu", "sanskari",
@@ -489,6 +529,7 @@ def run_agent(raw_story: str, api_key: str = "", base_url: str = "", model: str 
     sec1_text = (
         f"- **Story Title:** {meta['title']}\n"
         f"- **Thread Starter (TS):** {meta['thread_starter']}\n"
+        f"- **Language of the Story:** {meta['language']}\n"
         f"- **Sentences Analyzed:** {len(sentences):,}\n"
         f"- **Engine Mode:** {mode_label}\n"
         f"- **Overall Compliance Status:** {overall_status}"

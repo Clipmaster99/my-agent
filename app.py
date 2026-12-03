@@ -40,20 +40,21 @@ if current_view == "log":
     if not entries:
         st.info("No stories have been reviewed yet since this log was created. Review a story on the Rule Review tab and it will appear here automatically as Sr. No 1.")
     else:
-        table_md = "| Sr. No | Story link | TS name | date of story review |\n"
-        table_md += "| :---: | :--- | :--- | :--- |\n"
+        table_md = "| Sr. No | Story link | TS name | Language of the story | date of story review |\n"
+        table_md += "| :---: | :--- | :--- | :--- | :--- |\n"
         for item in entries:
             sr_no = item.get("sr_no", "")
             raw_title = str(item.get("title", "Untitled Story")).replace("|", "/").replace("[", "(").replace("]", ")")
             link = str(item.get("story_link", "")).strip()
             ts_name = str(item.get("ts_name", "Not provided")).replace("|", "/")
+            lang = str(item.get("language", "Regional")).replace("|", "/")
             rev_date = str(item.get("review_date", "")).replace("|", "/")
 
             if link:
                 story_cell = f"[{raw_title}]({link})"
             else:
                 story_cell = raw_title
-            table_md += f"| {sr_no} | {story_cell} | {ts_name} | {rev_date} |\n"
+            table_md += f"| {sr_no} | {story_cell} | {ts_name} | {lang} | {rev_date} |\n"
 
         st.markdown(table_md)
 
@@ -153,6 +154,7 @@ if story_to_review:
                 title=meta.get("title", "Not provided"),
                 story_link=meta.get("story_link", ""),
                 ts_name=meta.get("thread_starter", "Not provided"),
+                language=meta.get("language", "Regional"),
                 github_token=github_token
             )
             st.session_state["logged_hashes"].add(story_hash)
