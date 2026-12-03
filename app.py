@@ -1,5 +1,14 @@
 import hashlib
+import importlib
 import streamlit as st
+import agent
+import demo
+import review_log
+
+importlib.reload(demo)
+importlib.reload(agent)
+importlib.reload(review_log)
+
 from agent import run_agent
 from demo import SECTIONS
 from review_log import append_review_entry, load_review_log
