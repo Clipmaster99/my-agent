@@ -178,7 +178,7 @@ if story_to_review:
     col4.metric("Rule C (Other)", results["rule_counts"]["Rule C"])
 
     st.markdown("---")
-    st.subheader("📋 Moderation Breakdown Report")
+    st.subheader("📋 Moderation Breakdown Report for Clipmaster99")
 
     report = results["final_report"]
 

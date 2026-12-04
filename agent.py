@@ -379,6 +379,13 @@ def _analyze_with_real_ai(sentences: list, title: str, api_key: str, base_url: s
             age_cue in reason_str for age_cue in ("under 18", "below 18", "minor", "child", "school", "13", "14", "15", "16", "17")
         ):
             continue
+        combined_c = rule_str + " " + reason_str
+        if "rule c" in rule_str and any(
+            p in combined_c for p in ("profanity", "vulgar", "swear", "abusive language", "explicit language")
+        ) and not any(
+            real_c in combined_c for real_c in ("rape", "forced", "non-consensual", "gay", "male-to-male", "bestiality", "gore", "scat", "caste", "racism", "communal", "personal", "advertis")
+        ):
+            continue
         l_num = v.get("line_num")
         if l_num in seen_lines:
             continue
