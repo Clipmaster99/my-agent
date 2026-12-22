@@ -55,13 +55,30 @@ def load_review_log(github_token: str = "") -> list:
     return []
 
 
-def append_review_entry(title: str, story_link: str, ts_name: str, language: str = "Not provided", github_token: str = "") -> bool:
+def append_review_entry(
+    title: str,
+    story_link: str,
+    ts_name: str,
+    language: str = "Not provided",
+    github_token: str = "",
+    total_violations: int = None,
+    rule_counts: dict = None,
+    final_report: dict = None
+) -> bool:
     """Appends one new reviewed story entry sequentially without disturbing the main app."""
     now_ist = datetime.now(IST).strftime("%d-%b-%Y %I:%M %p")
     clean_title = (title or "Untitled Story").strip()
     clean_link = (story_link or "").strip()
     clean_ts = (ts_name or "Not provided").strip()
     clean_lang = (language or "Not provided").strip()
+
+    extra = {}
+    if total_violations is not None:
+        extra["total_violations"] = total_violations
+    if rule_counts is not None:
+        extra["rule_counts"] = rule_counts
+    if final_report is not None:
+        extra["final_report"] = final_report
 
     if github_token:
         try:
@@ -73,7 +90,8 @@ def append_review_entry(title: str, story_link: str, ts_name: str, language: str
                 "story_link": clean_link,
                 "ts_name": clean_ts,
                 "language": clean_lang,
-                "review_date": now_ist
+                "review_date": now_ist,
+                **extra
             })
             encoded_b64 = base64.b64encode(
                 json.dumps(entries, ensure_ascii=False, indent=2).encode("utf-8")
@@ -105,7 +123,8 @@ def append_review_entry(title: str, story_link: str, ts_name: str, language: str
             "story_link": clean_link,
             "ts_name": clean_ts,
             "language": clean_lang,
-            "review_date": now_ist
+            "review_date": now_ist,
+            **extra
         })
         with open(LOCAL_FALLBACK, "w", encoding="utf-8") as f:
             json.dump(entries, f, ensure_ascii=False, indent=2)
