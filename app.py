@@ -38,9 +38,59 @@ with nav_col2:
         st.query_params["view"] = "log"
         st.rerun()
 
+if current_view == "report":
+    sr_param = st.query_params.get("sr", "")
+    if st.button("⬅️ Back to Reviewed Stories Log"):
+        st.query_params.clear()
+        st.query_params["view"] = "log"
+        st.rerun()
+
+    entries = load_review_log(github_token)
+    match = None
+    for item in entries:
+        if str(item.get("sr_no", "")) == str(sr_param):
+            match = item
+            break
+
+    if not match:
+        st.error(f"Could not find saved report for Sr. No `{sr_param}`.")
+        st.stop()
+
+    st.title(f"📄 Saved Story Report #{match.get('sr_no', '')}")
+    s_link = str(match.get("story_link", "")).strip()
+    s_title = match.get("title", "Untitled Story")
+    title_md = f"[{s_title}]({s_link})" if s_link else s_title
+    st.markdown(
+        f"**Story:** {title_md} | **TS:** `{match.get('ts_name', 'Not provided')}` | "
+        f"**Language:** `{match.get('language', 'Regional')}` | "
+        f"**Reviewed:** {match.get('review_date', '')}"
+    )
+
+    if "final_report" not in match:
+        st.info("This older log entry was saved before full report archiving was enabled. Future story reviews will include the complete line-by-line report here.")
+        st.stop()
+
+    rc = match.get("rule_counts") or {}
+    col1, col2, col3, col4 = st.columns(4)
+    col1.metric("Total Infractions", match.get("total_violations", 0))
+    col2.metric("Rule A (Interfaith)", rc.get("Rule A", 0))
+    col3.metric("Rule B (Underage)", rc.get("Rule B", 0))
+    col4.metric("Rule C (Other)", rc.get("Rule C", 0))
+
+    st.markdown("---")
+    saved_report = match.get("final_report") or {}
+    for section_name in SECTIONS:
+        with st.container(border=True):
+            st.markdown(f"### {section_name}")
+            if section_name in saved_report:
+                st.markdown(saved_report[section_name])
+            else:
+                st.write("Not enough information")
+    st.stop()
+
 if current_view == "log":
     st.title("📒 Reviewed Stories Log")
-    st.markdown("**Sequential record of all stories reviewed from this point forward. Click any Story Title to open the thread on XForum.**")
+    st.markdown("**Sequential record of all stories reviewed from this point forward. Click any Story Title to open the thread on XForum, or click `View` in Full Report to see all infractions.**")
 
     if st.button("🔄 Refresh Log"):
         st.rerun()
@@ -49,8 +99,8 @@ if current_view == "log":
     if not entries:
         st.info("No stories have been reviewed yet since this log was created. Review a story on the Rule Review tab and it will appear here automatically as Sr. No 1.")
     else:
-        table_md = "| Sr. No | Story link | TS name | Language of the story | date of story review |\n"
-        table_md += "| :---: | :--- | :--- | :--- | :--- |\n"
+        table_md = "| Sr. No | Story link | TS name | Language of the story | Full Report | date of story review |\n"
+        table_md += "| :---: | :--- | :--- | :--- | :---: | :--- |\n"
         for item in entries:
             sr_no = item.get("sr_no", "")
             raw_title = str(item.get("title", "Untitled Story")).replace("|", "/").replace("[", "(").replace("]", ")")
@@ -63,7 +113,12 @@ if current_view == "log":
                 story_cell = f"[{raw_title}]({link})"
             else:
                 story_cell = raw_title
-            table_md += f"| {sr_no} | {story_cell} | {ts_name} | {lang} | {rev_date} |\n"
+            if "final_report" in item:
+                v_cnt = item.get("total_violations", 0)
+                report_cell = f"[📄 View ({v_cnt})](?view=report&sr={sr_no})"
+            else:
+                report_cell = f"[📄 Summary](?view=report&sr={sr_no})"
+            table_md += f"| {sr_no} | {story_cell} | {ts_name} | {lang} | {report_cell} | {rev_date} |\n"
 
         st.markdown(table_md)
 
@@ -164,7 +219,10 @@ if story_to_review:
                 story_link=meta.get("story_link", ""),
                 ts_name=meta.get("thread_starter", "Not provided"),
                 language=meta.get("language", "Regional"),
-                github_token=github_token
+                github_token=github_token,
+                total_violations=results.get("total_violations", 0),
+                rule_counts=results.get("rule_counts", {}),
+                final_report=results.get("final_report", {})
             )
             st.session_state["logged_hashes"].add(story_hash)
 
